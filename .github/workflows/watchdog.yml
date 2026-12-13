@@ -1,0 +1,26 @@
+name: Watchdog
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Restart keepalive if no run is active
+        run: |
+          n=$(gh run list -R "$GITHUB_REPOSITORY" -w keepalive.yml --limit 20 --json status \
+            -q '[.[] | select(.status != "completed")] | length')
+          echo "active keepalive runs: $n"
+          if [ "$n" = "0" ]; then
+            gh workflow run keepalive.yml -R "$GITHUB_REPOSITORY" --ref main
+            echo "keepalive restarted"
+          fi

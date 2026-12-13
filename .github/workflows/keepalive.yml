@@ -1,0 +1,40 @@
+name: Keep mail box awake
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: mail-keepalive
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    env:
+      INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
+      MACHINE_ID: ${{ secrets.INSTABOX_MACHINE_ID }}
+    steps:
+      - name: Hold an activity lease for about 5h50m
+        run: |
+          set -u
+          api="https://api.instabox.sh/v1/machines/$MACHINE_ID"
+          end=$(( $(date +%s) + 350*60 ))
+          while [ "$(date +%s)" -lt "$end" ]; do
+            code=$(curl -s -m 90 -o /tmp/lease.json -w '%{http_code}' -X PUT \
+              -H "X-API-Key: $INSTABOX_API_KEY" -H 'Content-Type: application/json' \
+              -d '{"ttlSeconds": 600}' "$api/activity-leases/mail-keepalive" || echo 000)
+            info=$(curl -s -m 30 -H "X-API-Key: $INSTABOX_API_KEY" "$api" \
+              | jq -r '"state=\(.state) maxRunMinutes=\(.maxRunMinutes) cooldownUntil=\(.cooldownUntil // "-")"' 2>/dev/null || echo 'state=?')
+            echo "$(date -u +%H:%M:%S) lease=$code $info"
+            if [ "$code" != 200 ]; then head -c 300 /tmp/lease.json; echo; fi
+            sleep 240
+          done
+      - name: Start the next run
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run keepalive.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
